@@ -1,0 +1,25 @@
+# Secrets
+**/.env
+**/.env.*
+!**/.env.example
+
+# Python environments and generated files
+**/__pycache__/
+*.py[cod]
+**/.venv/
+**/venv/
+Backend/Lib/
+Backend/Scripts/
+Backend/Include/
+Backend/pyvenv.cfg
+.pytest_cache/
+.coverage
+
+# Local agent tooling
+Backend/.agents/
+Backend/.claude/
+Backend/skills-lock.json
+
+# Build artifacts
+build/
+dist/

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7fb">
+  <title>{{ event.get('title') or event.get('name') or 'Event details' }} | Campus Connect</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('index') }}">
+      <span class="brand-mark" aria-hidden="true">C</span>
+      <span>Campus Connect</span>
+    </a>
+    <a class="top-link" href="{{ url_for('index') }}">← All events</a>
+  </header>
+
+  <main class="detail-main">
+    <a class="back-link" href="{{ url_for('index') }}">← Back to events</a>
+    <article class="detail-card">
+      <p class="eyebrow"><span class="status-dot"></span> Campus event</p>
+      <h1>{{ event.get('title') or event.get('name') or 'Untitled event' }}</h1>
+      {% if event.get('description') %}
+        <p class="detail-description">{{ event.get('description') }}</p>
+      {% endif %}
+      <div class="detail-meta">
+        {% set event_date = event.get('starts_at') or event.get('event_date') or event.get('date') %}
+        {% set event_location = event.get('location') or event.get('venue') %}
+        {% if event_date %}
+          <div><span class="meta-label">WHEN</span><span>{{ event_date }}</span></div>
+        {% endif %}
+        {% if event_location %}
+          <div><span class="meta-label">WHERE</span><span>{{ event_location }}</span></div>
+        {% endif %}
+      </div>
+    </article>
+  </main>
+</body>
+</html>

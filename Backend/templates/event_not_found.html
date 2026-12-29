@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Event not found | Campus Connect</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('index') }}">
+      <span class="brand-mark" aria-hidden="true">C</span>
+      <span>Campus Connect</span>
+    </a>
+  </header>
+  <main class="detail-main">
+    <div class="empty-state">
+      <span class="empty-icon" aria-hidden="true">?</span>
+      <h1>We couldn’t find that event</h1>
+      <p>It may have been removed or the link may be incorrect.</p>
+      <a class="primary-link" href="{{ url_for('index') }}">Back to all events</a>
+    </div>
+  </main>
+</body>
+</html>

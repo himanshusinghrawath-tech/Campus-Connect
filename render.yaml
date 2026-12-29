@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: campus-connect-api
+    runtime: python
+    rootDir: Backend
+    buildCommand: pip install -r requirements-render.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 2
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.14.10"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: CAMPUS_CONNECT_DEMO_EVENTS
+        value: "false"
+      - key: FLASK_DEBUG
+        value: "false"

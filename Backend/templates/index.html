@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7fb">
+  <title>Campus Connect | Discover events</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('index') }}">
+      <span class="brand-mark" aria-hidden="true">C</span>
+      <span>Campus Connect</span>
+    </a>
+    <a class="top-link" href="#events">Explore events <span aria-hidden="true">↘</span></a>
+  </header>
+
+  <main>
+    <section class="hero">
+      <p class="eyebrow"><span class="status-dot"></span> Your campus, connected</p>
+      <h1>Find your people.<br><span>Find your next thing.</span></h1>
+      <p class="hero-copy">Discover the talks, meetups, and moments happening around campus.</p>
+      <a class="primary-link" href="#events">Browse events <span aria-hidden="true">↓</span></a>
+      <div class="hero-orbit orbit-one" aria-hidden="true"></div>
+      <div class="hero-orbit orbit-two" aria-hidden="true"></div>
+      <span class="hero-spark spark-one" aria-hidden="true">✳</span>
+      <span class="hero-spark spark-two" aria-hidden="true">✳</span>
+    </section>
+
+    <section class="events-section" id="events">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Make it a good one</p>
+          <h2>Coming up on campus</h2>
+        </div>
+        <span class="event-count">{{ events|length }} event{% if events|length != 1 %}s{% endif %}</span>
+      </div>
+
+      {% if events %}
+        <div class="event-grid">
+          {% for event in events %}
+            {% set event_title = event.get('title') or event.get('name') or 'Untitled event' %}
+            {% set event_date = event.get('starts_at') or event.get('event_date') or event.get('date') %}
+            {% set event_location = event.get('location') or event.get('venue') %}
+            <article class="event-card">
+              <div class="card-topline">
+                <span class="card-label">CAMPUS EVENT</span>
+                <span class="card-arrow" aria-hidden="true">↗</span>
+              </div>
+              <h3>{{ event_title }}</h3>
+              {% if event.get('description') %}
+                <p class="event-description">{{ event.get('description') }}</p>
+              {% else %}
+                <p class="event-description">A chance to learn something new and meet your campus community.</p>
+              {% endif %}
+              <div class="event-meta">
+                {% if event_date %}<span><span aria-hidden="true">◷</span> {{ event_date }}</span>{% endif %}
+                {% if event_location %}<span><span aria-hidden="true">⌖</span> {{ event_location }}</span>{% endif %}
+              </div>
+              <a class="card-link" href="{{ url_for('event_page', event_id=event['id']) }}">
+                View event details <span aria-hidden="true">→</span>
+              </a>
+            </article>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty-state">
+          <span class="empty-icon" aria-hidden="true">✳</span>
+          <h3>No events just yet</h3>
+          <p>No events have been posted yet. Check back soon to see what’s happening on campus.</p>
+        </div>
+      {% endif %}
+    </section>
+  </main>
+
+  <footer class="footer">
+    <a class="brand footer-brand" href="{{ url_for('index') }}">
+      <span class="brand-mark" aria-hidden="true">C</span>
+      <span>Campus Connect</span>
+    </a>
+    <p>Good things happen when we show up.</p>
+  </footer>
+</body>
+</html>

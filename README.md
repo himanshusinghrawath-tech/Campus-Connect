@@ -1,52 +1,139 @@
-# Campus Connect API
+# CampusConnect
 
-Flask API backed by Supabase. The local demo uses synthetic example data; Render uses the configured Supabase database.
+CampusConnect is a React frontend backed by the existing Flask API and Supabase
+tables. Student and organizer actions use Supabase Auth sessions and the roles
+on the existing `public.users` rows. The frontend does not contain a service
+role key, and it does not seed or replace database records.
+
+## Database migration review
+
+The proposed migration is [Backend/migrations/20261230_campus_connect_app.sql](./Backend/migrations/20261230_campus_connect_app.sql).
+It adds nullable event detail columns, enables row-level security, adds policies
+based on the existing user roles, and defines RPCs for registration capacity
+locking, deregistration, event updates, and visible registration counts.
+
+**The migration has not been executed.** Review the complete SQL and approve it
+before applying it in the Supabase SQL Editor. It does not create duplicate
+tables or update/delete existing rows. The policy model requires existing
+Supabase Auth account UUIDs to match `public.users.id`.
 
 ## Local development
 
-From `Backend`, create and activate a virtual environment, install dependencies, and create `.env` from `.env.example`:
+### Flask API
+
+From `Backend`, create and activate a virtual environment, install dependencies,
+and set the existing Supabase project URL and publishable key:
 
 ```powershell
 py -3.14 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+Copy-Item .env.example .env
 ```
 
-Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `.env`, then run:
+Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `Backend/.env`, then run:
 
 ```powershell
 python app.py
 ```
 
-For the local sample event response, set `CAMPUS_CONNECT_DEMO_EVENTS=true`. Demo event IDs are not stored in Supabase, so registration requests for them will not succeed. Debug mode is off by default; set `FLASK_DEBUG=true` only for local development.
+The API listens on `http://127.0.0.1:5000`. Never place a Supabase secret or
+service-role key in the frontend or commit any `.env` file.
 
-Run the backend tests with:
+### React frontend
+
+From `frontend`, install packages and create the local environment file:
+
+```powershell
+npm ci
+Copy-Item .env.example .env
+```
+
+Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in `frontend/.env`.
+Leave `VITE_API_BASE_URL` blank for local development; Vite proxies `/api` to
+the Flask server. Start the frontend with:
+
+```powershell
+npm run dev
+```
+
+Sign in using an existing Supabase Auth account whose UUID has a matching row
+in `public.users`. The app does not create accounts. The selected Student or
+Organizer mode is checked against the role returned by the Flask API; switching
+roles requires signing in with an account that has that role.
+
+## API workflows
+
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| `GET` | `/api/health` | Public |
+| `GET` | `/api/events` | Public upcoming events with registration counts |
+| `GET` | `/api/events/<id>` | Public event details |
+| `GET` | `/api/me` | Authenticated profile and role |
+| `GET` | `/api/me/events` | Organizer's events |
+| `POST` | `/api/events` | Organizer creates an event |
+| `PATCH` | `/api/events/<id>` | Owning organizer updates an event |
+| `DELETE` | `/api/events/<id>` | Owning organizer deletes an event and cascaded registrations |
+| `GET` | `/api/me/registrations` | Student's registrations |
+| `POST` | `/api/registrations` | Student registers through the capacity-locked RPC |
+| `DELETE` | `/api/registrations/<id>` | Student cancels their registration |
+| `GET` | `/api/events/<id>/registrations` | Owning organizer views attendee emails |
+
+The frontend refreshes lists and registration counts automatically. Database
+RPCs serialize registration, cancellation, and capacity updates on each event
+row to prevent overbooking during simultaneous requests.
+The existing schema contains attendee email but not student display names, so
+the organizer list shows email and account ID. Banner images are stored as
+HTTPS URLs; no Supabase Storage bucket or new table is required.
+
+## Tests
+
+Run backend tests from `Backend`:
 
 ```powershell
 python -m unittest test_app.py
 ```
 
-## API
+Build the frontend from `frontend`:
 
-| Method | Endpoint | Access |
-| --- | --- | --- |
-| `GET` | `/api/health` | Public health check |
-| `GET` | `/api/events` | Public event fields |
-| `GET` | `/api/events/<id>` | Public event fields |
-| `POST` | `/api/registrations` | Supabase Bearer token required |
-| `GET` | `/api/me/registrations` | Supabase Bearer token required; returns only the caller's registrations |
-| `GET` | `/api/events/<id>/registrations` | Supabase Bearer token required; event organizer only |
+```powershell
+npm run build
+```
 
-Protected requests must include `Authorization: Bearer <Supabase access token>`. CORS allows any origin and permits `Authorization` and `Content-Type`; credentialed browser requests are not enabled. Keep Supabase Row Level Security enabled and never put a service-role key in this app.
+## Render deployment
 
-## Deploy to Render
+The repository root contains a Render Blueprint for both services. Deploy
+`render.yaml`, provide the existing Supabase URL and publishable key for the API
+and frontend services, then apply the reviewed SQL migration only after
+approval. The Blueprint frontend uses
+`https://campus-connect-cfwo.onrender.com` for the Flask API.
 
-1. Push the repository root (the directory containing this `README.md` and `render.yaml`) to GitHub.
-2. In Render, create a new Blueprint from that GitHub repository and deploy `render.yaml`.
-3. Enter `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` when prompted. These are marked `sync: false` and are not stored in this repository.
-4. Confirm the Supabase schema and RLS policies allow public reads only for intended event fields, authenticated users to read their own registrations, and event organizers to read their event attendees. Enforce unique `(user_id, event_id)` registrations and the foreign keys in the database.
+## Vercel frontend deployment
 
-The Blueprint installs `requirements-render.txt`, starts the app with Gunicorn, uses Python 3.14.10, checks `/api/health`, and disables demo data and Flask debug mode in production.
+Import this GitHub repository into Vercel and configure:
 
-Do not upload `.env`, virtual environments, or Supabase service-role credentials to GitHub.
+| Setting | Value |
+| --- | --- |
+| Root Directory | `frontend` |
+| Framework Preset | Vite |
+| Node.js Version | `22.x` (22.12 or newer) |
+| Install Command | `npm ci` |
+| Build Command | `npm run build` |
+| Output Directory | `dist` |
+
+These settings and the SPA fallback are also defined in
+[`frontend/vercel.json`](./frontend/vercel.json). Set the following variables
+for **Production** and **Preview** deployments:
+
+| Environment variable | Value |
+| --- | --- |
+| `VITE_API_BASE_URL` | `https://campus-connect-cfwo.onrender.com` |
+| `VITE_SUPABASE_URL` | The existing Supabase project URL |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | The existing Supabase publishable key |
+
+Vite embeds variables prefixed with `VITE_` into browser assets. The publishable
+key is intended for client use; never set a Supabase secret or service-role key
+in Vercel frontend variables. The API URL must remain HTTPS. Flask allows
+cross-origin requests with the `Authorization`, `Content-Type`, and `Accept`
+headers and the `GET`, `POST`, `PATCH`, and `DELETE` methods; it does not enable
+cookie credentials.

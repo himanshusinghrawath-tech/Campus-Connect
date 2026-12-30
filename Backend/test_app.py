@@ -23,6 +23,7 @@ class FakeQuery:
         self.selected = None
         self.count_mode = None
         self.inserted = None
+        self.delete_requested = False
 
     def select(self, fields="*", count=None, head=False):
         self.selected = fields
@@ -40,6 +41,10 @@ class FakeQuery:
         self.inserted = payload
         return self
 
+    def delete(self):
+        self.delete_requested = True
+        return self
+
     def project(self, data):
         if self.selected in (None, "*"):
             return data
@@ -50,37 +55,48 @@ class FakeQuery:
         ]
 
     def execute(self):
+        if self.table_name == "users":
+            data = (
+                [
+                    {
+                        "id": USER_ID,
+                        "email": "student@example.com",
+                        "role": self.database.profile_role,
+                    }
+                ]
+                if self.filters.get("id") == USER_ID
+                else []
+            )
+            return SimpleNamespace(data=self.project(data))
+
         if self.table_name == "events":
-            if self.filters:
-                data = (
-                    [
-                        {
-                            "id": EVENT_ID,
-                            "organizer_id": self.database.organizer_id,
-                            "title": "Campus event",
-                            "capacity": self.database.capacity,
-                            "status": "published",
-                            "internal_note": "not public",
-                        }
-                    ]
-                    if self.database.event_exists
-                    else []
-                )
-            else:
-                data = (
-                    [
-                        {
-                            "id": EVENT_ID,
-                            "organizer_id": self.database.organizer_id,
-                            "title": "Campus event",
-                            "capacity": self.database.capacity,
-                            "status": "published",
-                            "internal_note": "not public",
-                        }
-                    ]
-                    if self.database.event_exists
-                    else []
-                )
+            event = {
+                "id": EVENT_ID,
+                "organizer_id": self.database.organizer_id,
+                "title": "Campus event",
+                "capacity": self.database.capacity,
+                "status": self.database.event_status,
+                "description": None,
+                "category": None,
+                "starts_at": None,
+                "ends_at": None,
+                "venue": None,
+                "registration_deadline": None,
+                "banner_url": None,
+                "internal_note": "not public",
+            }
+            if self.inserted is not None:
+                event.update(self.inserted)
+                self.database.created_event = event
+                self.database.event_exists = True
+            matches = all(
+                event.get(field) == value
+                for field, value in self.filters.items()
+            )
+            data = [event] if self.database.event_exists and matches else []
+            if self.delete_requested and data:
+                self.database.event_exists = False
+                data = [{"id": EVENT_ID}]
             return SimpleNamespace(data=self.project(data))
 
         if self.table_name == "registrations":
@@ -95,13 +111,6 @@ class FakeQuery:
                         }
                     ]
                 )
-            if self.count_mode == "exact":
-                return SimpleNamespace(
-                    data=None, count=self.database.registration_count
-                )
-            if len(self.filters) == 2:
-                data = [{"id": REGISTRATION_ID}] if self.database.duplicate else []
-                return SimpleNamespace(data=self.project(data))
             data = [
                 registration
                 for registration in self.database.registrations
@@ -136,12 +145,17 @@ class FakeSupabase:
         duplicate=False,
         event_exists=True,
         organizer_id=USER_ID,
+        profile_role="student",
+        event_status="published",
     ):
         self.capacity = capacity
         self.registration_count = registration_count
         self.duplicate = duplicate
         self.event_exists = event_exists
         self.organizer_id = organizer_id
+        self.profile_role = profile_role
+        self.event_status = event_status
+        self.created_event = None
         self.registrations = [
             {
                 "id": REGISTRATION_ID,
@@ -151,12 +165,87 @@ class FakeSupabase:
             }
         ]
         self.insert_calls = 0
+        self.rpc_calls = {}
         self.auth = FakeAuth()
         self.postgrest = FakePostgrest()
 
     def table(self, name):
         return FakeQuery(self, name)
 
+    def rpc(self, name, params):
+        self.rpc_calls[name] = params
+        return FakeRpc(self, name, params)
+
+
+class FakeRpc:
+    def __init__(self, database, name, params):
+        self.database = database
+        self.name = name
+        self.params = params
+
+    def execute(self):
+        if self.name == "get_event_registration_counts":
+            return SimpleNamespace(
+                data=[
+                    {
+                        "event_id": event_id,
+                        "registration_count": self.database.registration_count,
+                    }
+                    for event_id in self.params["p_event_ids"]
+                ]
+            )
+        if self.name == "register_for_event":
+            if not self.database.event_exists:
+                raise app.APIError(
+                    {"code": "P0002", "message": "event_not_found"}
+                )
+            if self.database.event_status not in {"upcoming", "published"}:
+                raise app.APIError(
+                    {"code": "P0001", "message": "event_closed"}
+                )
+            if self.database.duplicate:
+                raise app.APIError(
+                    {"code": "23505", "message": "already_registered"}
+                )
+            if self.database.registration_count >= self.database.capacity:
+                raise app.APIError({"code": "P0001", "message": "event_full"})
+            self.database.insert_calls += 1
+            return SimpleNamespace(
+                data=[
+                    {
+                        "id": REGISTRATION_ID,
+                        "created_at": "2026-12-29T00:00:00Z",
+                        "user_id": USER_ID,
+                        "event_id": self.params["p_event_id"],
+                    }
+                ]
+            )
+        if self.name == "deregister_from_event":
+            return SimpleNamespace(data=True)
+        if self.name == "update_organizer_event":
+            changes = self.params["p_changes"]
+            if (
+                "capacity" in changes
+                and changes["capacity"] < self.database.registration_count
+            ):
+                raise app.APIError(
+                    {
+                        "code": "P0001",
+                        "message": "capacity_below_registrations",
+                    }
+                )
+            event = {
+                "id": EVENT_ID,
+                "organizer_id": self.database.organizer_id,
+                "title": "Campus event",
+                "capacity": self.database.capacity,
+                "status": self.database.event_status,
+                **changes,
+            }
+            self.database.capacity = event["capacity"]
+            self.database.event_status = event["status"]
+            return SimpleNamespace(data=[event])
+        raise AssertionError(f"Unexpected RPC call: {self.name}")
 
 class ApiTests(unittest.TestCase):
     def setUp(self):
@@ -179,7 +268,21 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.json[0]["id"], EVENT_ID)
         self.assertEqual(
             set(response.json[0]),
-            {"id", "organizer_id", "title", "capacity", "status"},
+            {
+                "id",
+                "organizer_id",
+                "title",
+                "capacity",
+                "status",
+                "description",
+                "category",
+                "starts_at",
+                "ends_at",
+                "venue",
+                "registration_deadline",
+                "banner_url",
+                "registration_count",
+            },
         )
         self.assertEqual(response.headers["Access-Control-Allow-Origin"], "*")
         self.assertNotIn("Access-Control-Allow-Credentials", response.headers)
@@ -196,7 +299,14 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(event["title"], "Python Workshop")
         self.assertEqual(
             set(event),
-            {"capacity", "id", "organizer_id", "status", "title"},
+            {
+                "capacity",
+                "id",
+                "organizer_id",
+                "status",
+                "title",
+                "registration_count",
+            },
         )
         self.assertEqual(detail.status_code, 200)
         self.assertEqual(detail.json, event)
@@ -216,6 +326,9 @@ class ApiTests(unittest.TestCase):
         self.assertIn(
             "Authorization", response.headers["Access-Control-Allow-Headers"]
         )
+        self.assertIn("Content-Type", response.headers["Access-Control-Allow-Headers"])
+        self.assertIn("PATCH", response.headers["Access-Control-Allow-Methods"])
+        self.assertIn("DELETE", response.headers["Access-Control-Allow-Methods"])
 
     def test_homepage_lists_user_emails(self):
         app.app.config["USE_LOCAL_DEMO_EVENTS"] = True
@@ -234,6 +347,18 @@ class ApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json, {"service": "Campus Connect API"})
+
+    def test_profile_requires_authentication_and_returns_database_role(self):
+        unauthorized = self.client.get("/api/me")
+        self.assertEqual(unauthorized.status_code, 401)
+
+        response = self.client.get(
+            "/api/me", headers={"Authorization": "Bearer valid-token"}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["id"], USER_ID)
+        self.assertEqual(response.json["role"], "student")
 
     def test_api_health_remains_available(self):
         response = self.client.get("/api/health")
@@ -299,6 +424,7 @@ class ApiTests(unittest.TestCase):
 
     def test_only_event_organizer_can_list_attendees(self):
         headers = {"Authorization": "Bearer valid-token"}
+        self.database.profile_role = "organizer"
         allowed = self.client.get(
             f"/api/events/{EVENT_ID}/registrations", headers=headers
         )
@@ -321,6 +447,9 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json["user_id"], USER_ID)
         self.assertEqual(self.database.insert_calls, 1)
+        self.assertEqual(
+            self.database.rpc_calls["register_for_event"]["p_event_id"], EVENT_ID
+        )
 
     def test_duplicate_and_full_event_return_409_without_insert(self):
         self.database.duplicate = True
@@ -367,6 +496,86 @@ class ApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.database.insert_calls, 0)
+
+    def test_organizer_can_create_and_update_owned_events(self):
+        self.database.profile_role = "organizer"
+        headers = {"Authorization": "Bearer valid-token"}
+        created = self.client.post(
+            "/api/events",
+            json={
+                "title": "Campus workshop",
+                "capacity": 24,
+                "category": "Technology",
+                "starts_at": "2027-01-10T18:00:00Z",
+            },
+            headers=headers,
+        )
+
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.json["organizer_id"], USER_ID)
+        self.assertEqual(created.json["title"], "Campus workshop")
+
+        updated = self.client.patch(
+            f"/api/events/{EVENT_ID}",
+            json={"status": "closed"},
+            headers=headers,
+        )
+
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json["status"], "closed")
+        self.assertEqual(
+            self.database.rpc_calls["update_organizer_event"]["p_changes"],
+            {"status": "closed"},
+        )
+
+    def test_student_cannot_manage_events_and_invalid_event_data_is_rejected(self):
+        headers = {"Authorization": "Bearer valid-token"}
+        denied = self.client.post(
+            "/api/events",
+            json={"title": "Not allowed"},
+            headers=headers,
+        )
+        self.database.profile_role = "organizer"
+        invalid = self.client.post(
+            "/api/events",
+            json={"title": "", "capacity": 0},
+            headers=headers,
+        )
+
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIsNone(self.database.created_event)
+
+    def test_student_can_deregister_and_closed_event_rejects_registration(self):
+        headers = {"Authorization": "Bearer valid-token"}
+        deregistered = self.client.delete(
+            f"/api/registrations/{REGISTRATION_ID}", headers=headers
+        )
+        self.assertEqual(deregistered.status_code, 204)
+
+        self.database.event_status = "closed"
+        response = self.client.post(
+            "/api/registrations",
+            json={"event_id": EVENT_ID},
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 409)
+
+    def test_organizer_can_delete_owned_event_and_capacity_cannot_be_lowered(self):
+        self.database.profile_role = "organizer"
+        self.database.registration_count = 2
+        headers = {"Authorization": "Bearer valid-token"}
+        too_small = self.client.patch(
+            f"/api/events/{EVENT_ID}",
+            json={"capacity": 1},
+            headers=headers,
+        )
+        self.assertEqual(too_small.status_code, 409)
+
+        deleted = self.client.delete(f"/api/events/{EVENT_ID}", headers=headers)
+
+        self.assertEqual(deleted.status_code, 204)
+        self.assertFalse(self.database.event_exists)
 
 
 if __name__ == "__main__":
